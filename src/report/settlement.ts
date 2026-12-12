@@ -37,8 +37,9 @@ export async function settlement(path: string, rules: string) {
         throw new Error("total exceeds supported currency range");
       }
     }
-    if (entries.length || row.disputed) {
-      results.push({ facility: row.site, period: row.period, entries, disputedMinutes: row.disputed });
+    if (entries.length || row.disputed || row.unconfirmed.length) {
+      results.push({ facility: row.site, period: row.period, entries, disputedMinutes: row.disputed,
+        unconfirmed: row.unconfirmed });
     }
   }
   const unused = [...index.keys()].filter(key => !rated.has(key)).sort(sorted);

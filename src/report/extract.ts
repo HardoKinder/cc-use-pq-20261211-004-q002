@@ -25,6 +25,7 @@ function pick(range: Portion, entry?: Ledger) {
   let busy = 0;
   let disputed = 0;
   let count = 0;
+  let uncertain = 0;
   for (const row of entry.use) {
     const from = Math.max(row.from, range.from);
     const to = Math.min(row.to, range.to);
@@ -39,7 +40,14 @@ function pick(range: Portion, entry?: Ledger) {
     }
     use.push({ ...row, from, to });
   }
-  return { ...range, state: "within_scope" as const, use, busy, disputed, count };
+  for (const row of entry.uncertain) {
+    const from = Math.max(row.from, range.from);
+    const to = Math.min(row.to, range.to);
+    if (from < to) {
+      uncertain += to - from;
+    }
+  }
+  return { ...range, state: "within_scope" as const, use, busy, disputed, count, uncertain };
 }
 
 export async function extract(path: string, selection: string) {

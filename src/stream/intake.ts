@@ -16,10 +16,12 @@ type Session = { type: "session"; site: string; activity: string; count: number;
 type Correction = { type: "move"; toSite: string; session: string; supersedes: number };
 type Confirmation = { type: "observed"; session: string; revision: number; disposition: "used" | "unused" };
 type Cancel = { type: "cancel"; session: string; revision: number };
-export type Item = (Session | Correction | Confirmation | Cancel) & Evidence & {
+type Scan = { type: "scan"; session: string; badge: string; direction: "in" | "out"; at: number };
+export type Item = (Session | Correction | Confirmation | Cancel | Scan) & Evidence & {
   key: string;
   received: number;
 };
+
 
 function field(raw: unknown, extra: readonly string[]) {
   return mapFields(raw, ["type", "key", "received", ...extra], "event");
@@ -30,7 +32,7 @@ function transaction(raw: unknown, evidence: Evidence): Item {
     throw new Error("event type is missing");
   }
   let data: Record<string, unknown>;
-  let event: Session | Correction | Confirmation | Cancel;
+  let event: Session | Correction | Confirmation | Cancel | Scan;
   switch (raw.type) {
     case "session": {
       data = field(raw, ["site", "activity", "count", "from", "to"]);
@@ -56,7 +58,14 @@ function transaction(raw: unknown, evidence: Evidence): Item {
       event = { type: "observed", session: label(data.session, "session"), revision: integer(data.revision, "revision", 1),
         disposition: data.disposition };
       break;
-    default:
+    case "scan":
+      data = field(raw, ["session", "badge", "direction", "at"]);
+      if (data.direction !== "in" && data.direction !== "out") {
+        throw new Error("unknown scan direction");
+      }
+      event = { type: "scan", session: label(data.session, "session"), badge: label(data.badge, "badge"),
+        direction: data.direction, at: integer(data.at, "scan time") };
+      break;    default:
       throw new Error("unknown event type");
   }
   return { ...evidence, ...event, key: label(data.key, "event key"), received: integer(data.received, "receipt minute") };

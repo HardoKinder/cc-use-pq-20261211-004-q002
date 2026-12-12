@@ -52,7 +52,7 @@ export async function issue(input: Inputs, cutoff: number, path: string) {
 export async function archived(path: string) {
   const envelope = mapFields(await read(path), ["ledger", "proof"], "ledger archive");
   const ledger = mapFields(envelope.ledger, ["format", "calendar", "cutoff", "terms", "sources", "problems",
-    "sessions", "findings", "ledger", "unaccounted"], "frozen ledger");
+    "sessions", "findings", "ledger", "unaccounted", "attendance"], "frozen ledger");
   if (ledger.format !== "alpine-ledger/1" || digest(ledger) !== envelope.proof ||
       !Array.isArray(ledger.sessions) || !Array.isArray(ledger.ledger) || !Array.isArray(ledger.sources)) {
     throw new Error("frozen ledger has different content");
@@ -75,7 +75,9 @@ export async function trace(path: string, channels: string, id: string) {
   if (!session) {
     throw new Error("unknown session in this issue");
   }
-  const origins = [session.source, ...(session.move ? [session.move] : []), ...session.observations];
+  const origins = [session.source, ...(session.move ? [session.move] : []), ...session.observations,
+    ...(session.attendance ? [...session.attendance.accepted, ...session.attendance.repeated,
+      ...session.attendance.unresolved, ...session.attendance.missingExit] : [])];
   const evidence = [];
   for (const origin of origins) {
     const stamp = source.ledger.sources.find(stamp => stamp.source === origin.source);

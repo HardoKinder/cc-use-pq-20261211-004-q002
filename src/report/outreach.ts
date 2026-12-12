@@ -36,9 +36,10 @@ export async function publishSummary(ledger: string, permissions: string) {
     }
     for (const activity of agreement.categories) {
       const minutes = row.minutesByActivity.find(entry => entry.activity === activity)?.minutes ?? 0;
+      const possible = row.unconfirmed.find(entry => entry.activity === activity)?.minutes ?? 0;
       const included = new Set(row.use.flatMap(entry => entry.stage === "use"
         ? entry.sessions.filter(id => sessions.get(id)?.activity === activity) : []));
-      if (included.size < agreement.minGroups) {
+      if (included.size < agreement.minGroups || possible) {
         omitted++;
       } else {
         permitted.push({ site: row.site, period: row.period, activity, minutes, groups: included.size });

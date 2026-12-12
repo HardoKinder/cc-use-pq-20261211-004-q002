@@ -1,10 +1,20 @@
 import { encode, sorted } from "../values.js";
 import type { Item } from "../stream/intake.js";
 import type { Contract, Venue } from "./terms.js";
+import { presence, type Segment } from "./presence.js";
 
 type Booking = Extract<Item, { type: "session" }>;
-type Action = Exclude<Item, Booking>;
+type Action = Exclude<Item, { type: "session" }>;
+type ScanEvent = Extract<Item, { type: "scan" }>;
 type Span = Item["origin"];
+export interface Attendance {
+  badges: number;
+  segments: Segment[];
+  accepted: Span[];
+  repeated: Span[];
+  unresolved: Span[];
+  missingExit: Span[];
+}
 export interface Session {
   id: string;
   site: string;
@@ -16,6 +26,7 @@ export interface Session {
   source: Span;
   move?: Span;
   observations: Span[];
+  attendance: Attendance | null;
   state: "confirmed" | "awaiting" | "unused" | "disputed" | "canceled" | "invalid_site";
 }
 
@@ -30,7 +41,7 @@ function compare(a: Item, b: Item) {
   return a.received - b.received || sorted(a.origin.source, b.origin.source) || a.origin.start - b.origin.start;
 }
 function semantic(item: Item) {
-  const { origin: _file, ...data } = item;
+  const { origin: _file, received: _filed, ...data } = item;
   return encode(data);
 }
 
@@ -70,7 +81,7 @@ function permitted(venue: Venue | undefined, booking: Booking) {
 function decide(booking: Booking, actions: Action[], terms: Contract, contested: boolean, findings: Finding[]) {
   const { key: id, activity, from, to, count, origin: source } = booking;
   const base = { id, site: booking.site, revision: 1, activity, from, to, count, source };
-  const state: Session = { ...base, state: "awaiting", observations: [] };
+  const state: Session = { ...base, state: "awaiting", observations: [], attendance: null };
   const original = terms.venues.get(booking.site);
   if (!original || original.owner !== booking.registrar) {
     state.state = "invalid_site";
@@ -85,14 +96,16 @@ function decide(booking: Booking, actions: Action[], terms: Contract, contested:
     findings.push({ session: id, origin: event.origin, issue });
   }
   const visible = actions.filter(item => {
-    if (item.received < booking.received) {
+    if (item.type !== "scan" && item.received < booking.received) {
       reject(item, "prior_revision");
       return false;
     }
     return true;
   });
   const stages = new Map<number, Action[]>();
-  for (const item of visible) {
+  const swipes = visible.filter((item): item is ScanEvent => item.type === "scan");
+  const other = visible.filter((item): item is Action => item.type !== "scan");
+  for (const item of other) {
     const minute = item.received;
     const group = stages.get(minute) ?? [];
     group.push(item);
@@ -102,15 +115,17 @@ function decide(booking: Booking, actions: Action[], terms: Contract, contested:
   let latestObservation = -1;
   const dispositions = new Set<string>();
   for (const [minute, together] of [...stages].sort(([a], [b]) => a - b)) {
-    const corrections = together.filter(item => item.type !== "observed");
-    const witnesses = together.filter(item => item.type === "observed");
+    const corrections = together.filter((item): item is Extract<Action, { type: "move" | "cancel" }> => item.type !== "observed");
+    const witnesses = together.filter((item): item is Extract<Action, { type: "observed" }> => item.type === "observed");
     const venue = terms.venues.get(state.site)!;
     const valid = corrections.filter(item => {
       if (item.registrar !== venue.owner) {
         reject(item, "foreign_source");
       } else if (state.state === "canceled") {
         reject(item, "after_cancel");
-      } else if ((item.type === "move" ? item.supersedes : item.revision) !== state.revision) {
+      } else if (item.type !== "move" && item.revision !== state.revision) {
+        reject(item, "prior_revision");
+      } else if (item.type === "move" && item.supersedes !== state.revision) {
         reject(item, "prior_revision");
       } else {
         return true;
@@ -127,6 +142,7 @@ function decide(booking: Booking, actions: Action[], terms: Contract, contested:
       if (operation.type === "cancel") {
         state.state = "canceled";
         state.observations = [];
+        swipes.length = 0;
       } else {
         const target = terms.venues.get(operation.toSite);
         if (!permitted(target, booking) || target?.owner !== venue.owner) {
@@ -139,6 +155,9 @@ function decide(booking: Booking, actions: Action[], terms: Contract, contested:
           latestObservation = -1;
           dispositions.clear();
           state.observations = [];
+          // Wristband scans carry no venue, so after a move they can no longer
+          // be attributed to the new site without guessing.
+          swipes.length = 0;
         }
       }
     }
@@ -146,6 +165,10 @@ function decide(booking: Booking, actions: Action[], terms: Contract, contested:
       for (const item of witnesses) {
         reject(item, "after_cancel");
       }
+      for (const swipe of swipes) {
+        reject(swipe, "after_cancel");
+      }
+      swipes.length = 0;
       continue;
     }
     const inspector = terms.venues.get(state.site)!.inspector;
@@ -164,6 +187,11 @@ function decide(booking: Booking, actions: Action[], terms: Contract, contested:
         state.observations.push(item.origin);
       }
     }
+  }
+  if (state.state !== "canceled" && state.state !== "invalid_site" && swipes.length) {
+    state.attendance = presence(state.from, state.to, swipes.map(swipe => ({
+      badge: swipe.badge, direction: swipe.direction, at: swipe.at, origin: swipe.origin,
+    })));
   }
   if (state.state === "awaiting") {
     if (!permitted(terms.venues.get(state.site), booking)) {
@@ -208,5 +236,10 @@ export function decideSessions(items: Item[], terms: Contract, asOf: number) {
   }
   findings.sort((a, b) => sorted(a.session, b.session) || sorted(a.origin.source, b.origin.source)
     || a.origin.start - b.origin.start || sorted(a.issue, b.issue));
-  return { sessions, findings };
+  const attendance = [...bookings.keys()].sort(sorted).flatMap(key => {
+    const session = sessions.find(row => row.id === key)!;
+    const record = session.attendance;
+    return record ? [{ session: key, site: session.site, from: session.from, to: session.to, evidence: record }] : [];
+  });
+  return { sessions, findings, attendance };
 }

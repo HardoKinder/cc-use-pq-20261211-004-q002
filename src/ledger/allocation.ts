@@ -8,27 +8,46 @@ interface Split extends Interval {
   count: number;
   stage: "use" | "overlap";
 }
+interface Uncertain extends Interval {
+  sessions: string[];
+  confirmed: number;
+  possible: number;
+}
 
 function edges(allowed: Interval, sessions: Session[]) {
   const points = new Set([allowed.from, allowed.to]);
-  for (const row of sessions) {
-    if (row.from > allowed.from && row.from < allowed.to) {
-      points.add(row.from);
+  const add = (point: number) => {
+    if (point > allowed.from && point < allowed.to) {
+      points.add(point);
     }
-    if (row.to > allowed.from && row.to < allowed.to) {
-      points.add(row.to);
+  };
+  for (const row of sessions) {
+    add(row.from);
+    add(row.to);
+    for (const segment of row.attendance?.segments ?? []) {
+      add(segment.from);
+      add(segment.to);
     }
   }
   return [...points].sort((a, b) => a - b);
 }
 
+/** Wristband evidence gives the actual head count per stretch; the recorded
+ * group size only applies when no scans were received for the session. */
+function attend(row: Session, from: number, to: number) {
+  const segment = row.attendance?.segments.find(item => item.from <= from && to <= item.to);
+  return row.attendance ? { present: segment?.present ?? 0, possible: segment?.possible ?? 0 } : undefined;
+}
+
 function sitePeriod(period: Period, site: string, sessions: Session[]) {
   const points = edges(period, sessions);
   const use: Split[] = [];
+  const uncertain: Uncertain[] = [];
   let used = 0;
   let disputed = 0;
   let personMinutes = 0;
   const activities = new Map<string, number>();
+  const unconfirmed = new Map<string, number>();
   for (let index = 1; index < points.length; index++) {
     const from = points[index - 1];
     const to = points[index];
@@ -39,17 +58,32 @@ function sitePeriod(period: Period, site: string, sessions: Session[]) {
     const duration = to - from;
     if (matching.length === 1) {
       const row = matching[0];
+      const counted = attend(row, from, to);
+      const present = counted?.present ?? row.count;
+      if (counted && present === 0) {
+        if (counted.possible > 0) {
+          uncertain.push({ from, to, sessions: [row.id], confirmed: 0, possible: counted.possible });
+          unconfirmed.set(row.activity, (unconfirmed.get(row.activity) ?? 0) + counted.possible * duration);
+        }
+        continue;
+      }
       used += duration;
-      personMinutes += row.count * duration;
+      personMinutes += present * duration;
       activities.set(row.activity, (activities.get(row.activity) ?? 0) + duration);
-      use.push({ from, to, sessions: [row.id], count: row.count, stage: "use" });
+      use.push({ from, to, sessions: [row.id], count: present, stage: "use" });
+      if (counted && counted.possible > present) {
+        uncertain.push({ from, to, sessions: [row.id], confirmed: present, possible: counted.possible });
+        unconfirmed.set(row.activity, (unconfirmed.get(row.activity) ?? 0) + (counted.possible - present) * duration);
+      }
     } else {
       disputed += duration;
       use.push({ from, to, sessions: matching.map(row => row.id).sort(sorted), count: 0, stage: "overlap" });
     }
   }
+  const byActivity = (values: Map<string, number>) => [...values].sort(([a], [b]) => sorted(a, b))
+    .map(([activity, minutes]) => ({ activity, minutes }));
   return { period: period.period, site, from: period.from, to: period.to, used, disputed, personMinutes,
-    minutesByActivity: [...activities].sort(([a], [b]) => sorted(a, b)).map(([activity, minutes]) => ({ activity, minutes })), use };
+    minutesByActivity: byActivity(activities), unconfirmed: byActivity(unconfirmed), use, uncertain };
 }
 
 export function allocate(terms: Contract, sessions: Session[]) {

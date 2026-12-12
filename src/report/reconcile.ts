@@ -53,8 +53,22 @@ export async function reconcile(archive: string, counter: string, asOf: number) 
     }
     const expected = overlapping.reduce((sum, row) => sum + span(row, item) * row.count, 0);
     const difference = item.persons - expected;
-    reports.push({ ...base, state: Math.abs(difference) <= rules ? "matches" : "difference",
-      expected, difference, sessions: [...new Set(overlapping.flatMap(row => row.sessions))].sort(sorted) });
+    if (Math.abs(difference) <= rules) {
+      reports.push({ ...base, state: "matches", expected, difference,
+        sessions: [...new Set(overlapping.flatMap(row => row.sessions))].sort(sorted) });
+      continue;
+    }
+    // A gap that the badges still awaiting an exit record could fill is kept
+    // as an open stretch rather than booked as a clean difference.
+    const possible = target.uncertain.reduce((sum, row) =>
+      sum + span(row, item) * (row.possible - row.confirmed), 0);
+    if (difference > 0 && difference <= possible + rules) {
+      reports.push({ ...base, state: "unconfirmed_presence", expected, difference, possible,
+        sessions: [...new Set(overlapping.flatMap(row => row.sessions))].sort(sorted) });
+      continue;
+    }
+    reports.push({ ...base, state: "difference", expected, difference,
+      sessions: [...new Set(overlapping.flatMap(row => row.sessions))].sort(sorted) });
   }
   return { format: "alpine-counter-audit/1", ledger: statement.proof, counter: digest(raw), cutoff: asOf, reports };
 }

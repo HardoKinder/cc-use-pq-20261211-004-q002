@@ -40,6 +40,7 @@ function calculate(base: Base, openings: Opening[]) {
   let contested = 0;
   let excess = 0;
   let external = 0;
+  let uncertain = 0;
   const findings = [];
   for (const opening of openings) {
     allocated += (opening.to - opening.from) * opening.capacity;
@@ -64,9 +65,15 @@ function calculate(base: Base, openings: Opening[]) {
       }
     }
     external += use.to - use.from - accepted;
+    const unconfirmed = base.uncertain.find(part => part.from === use.from && part.to === use.to);
+    if (unconfirmed && unconfirmed.possible > unconfirmed.confirmed) {
+      uncertain += use.to - use.from;
+      findings.push({ from: use.from, to: use.to, sessions: use.sessions, state: "unconfirmed_presence" });
+    }
   }
-  return { state: contested || excess || external ? "needs_review" : "ready", observed,
-    allocated, ratio: allocated === 0 ? null : observed / allocated, contested, excess, external, findings };
+  return { state: contested || excess || external || uncertain ? "needs_review" : "ready", observed,
+    allocated, ratio: allocated === 0 ? null : observed / allocated, contested, excess, external, uncertain,
+    findings };
 }
 
 export async function capacity(ledger: string, calendar: string) {

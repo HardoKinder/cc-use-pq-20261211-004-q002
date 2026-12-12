@@ -21,7 +21,8 @@ function delta(old?: Usage, current?: Usage) {
 
 function information(session: Session | undefined) {
   return session ? { site: session.site, count: session.count, activity: session.activity,
-    state: session.state, revision: session.revision, observations: session.observations } : null;
+    state: session.state, revision: session.revision, observations: session.observations,
+    attendance: session.attendance } : null;
 }
 
 export async function compare(before: string, after: string) {
